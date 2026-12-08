@@ -333,6 +333,7 @@
         .resultados-tabla td.pos { color: var(--green); }
         .resultados-tabla td.neg { color: var(--red); }
         .tabla-scroll { overflow-x: auto; }
+        .segunda-detalle { min-width: 640px; }
         .leccion-fila {
             padding: 8px 0;
             border-bottom: 1px solid var(--border);
@@ -689,6 +690,7 @@
 <nav class="quick-nav" aria-label="Navegación rápida">
     <a href="#picks-hero">Picks</a>
     <a href="#resultados">Resultados</a>
+    <a href="#segunda-opinion">2ª opinión</a>
     <a href="#resumen-hoy">Hoy</a>
     <a href="#historiales">Historial</a>
     <a href="#juegos-hoy">Juegos</a>
@@ -698,6 +700,13 @@
     <summary>Resultados del experimento</summary>
     <div id="resultados-body">
         <p class="meta-line">Cargando resultados…</p>
+    </div>
+</details>
+
+<details class="resultados" id="segunda-opinion">
+    <summary>Segunda opinión (sombra)</summary>
+    <div id="segunda-opinion-body">
+        <p class="meta-line">Cargando segunda opinión…</p>
     </div>
 </details>
 
@@ -1527,6 +1536,71 @@ function pintarResultados(data) {
     `;
 }
 
+function filaOpinion(grupo) {
+    const g = grupo || {};
+    const roi = g.roi_pct;
+    return `<tr>
+        <td>${escHtml(g.etiqueta || '')}</td>
+        <td class="num">${escHtml(g.record || '0-0')}</td>
+        <td class="num">${g.n ? Number(g.win_rate || 0).toFixed(1) + '%' : '—'}</td>
+        <td class="num ${clsPl(g.profit)}">${fmtMoney(g.profit || 0)}</td>
+        <td class="num ${clsPl(roi)}">${fmtRoi(roi)}</td>
+    </tr>`;
+}
+
+function pintarSegundaOpinion(data) {
+    const body = document.getElementById('segunda-opinion-body');
+    if (!body) return;
+    const cmp = (data && data.comparacion) || {};
+    const grupos = [cmp.agree, cmp.disagree, cmp.unsure].filter(Boolean);
+    const tabla = `<div class="tabla-scroll"><table class="resultados-tabla">
+        <thead><tr><th>Veredicto</th><th class="num">Récord</th><th class="num">Acierto</th><th class="num">Profit</th><th class="num">ROI</th></tr></thead>
+        <tbody>${grupos.map(filaOpinion).join('')}</tbody>
+    </table></div>`;
+    const recientes = Array.isArray(data && data.veredictos) ? data.veredictos : [];
+    const detalle = recientes.length
+        ? `<div class="tabla-scroll"><table class="resultados-tabla segunda-detalle">
+            <thead><tr><th>Fecha</th><th>Juego</th><th>Pick</th><th>Veredicto</th><th class="num">Conf.</th><th>Motivo</th><th>Resultado</th></tr></thead>
+            <tbody>${recientes.slice(0, 12).map(v => {
+                const res = v.resultado === 'acierto' ? 'acierto' : (v.resultado === 'fallo' ? 'fallo' : 'pendiente');
+                return `<tr>
+                    <td>${escHtml(v.fecha || '')}</td>
+                    <td>${escHtml((v.visitante || '') + ' @ ' + (v.home || ''))}</td>
+                    <td>${escHtml(v.pick || '')}</td>
+                    <td>${escHtml(v.etiqueta || v.verdict || '')}</td>
+                    <td class="num">${Number(v.confidence || 0).toFixed(2)}</td>
+                    <td>${escHtml(v.reason || '')}</td>
+                    <td>${escHtml(res)}</td>
+                </tr>`;
+            }).join('')}</tbody>
+           </table></div>`
+        : '';
+    const clave = data && data.clave_configurada
+        ? 'Clave NVIDIA configurada.'
+        : 'Sin NVIDIA_API_KEY el revisor no llama y los picks siguen igual.';
+    const aviso = data && data.aviso ? `<p class="meta-line">${escHtml(data.aviso)}</p>` : '';
+    body.innerHTML = `
+        <p class="meta-line">Modo sombra: el veredicto solo se registra. No bloquea, no cambia el pick, el stake ni el orden.</p>
+        <p class="meta-line">${escHtml(cmp.nota || '')} ${escHtml(clave)} Modelo ${escHtml((data && data.modelo) || '')}. Liquidadas ${Number(cmp.liquidadas || 0)} · pendientes ${Number(cmp.pendientes || 0)}.</p>
+        ${aviso}
+        ${tabla}
+        ${detalle}
+    `;
+}
+
+async function cargarSegundaOpinion() {
+    const body = document.getElementById('segunda-opinion-body');
+    try {
+        const r = await fetch(API + '/api/segunda-opinion', { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        pintarSegundaOpinion(await r.json());
+    } catch (_) {
+        if (body) {
+            body.innerHTML = '<p class="meta-line">No se pudo cargar la segunda opinión. Los picks no cambian.</p>';
+        }
+    }
+}
+
 async function cargarResultados() {
     if (cargandoResultados) return;
     cargandoResultados = true;
@@ -1546,6 +1620,7 @@ async function cargarResultados() {
 
 async function cargarEstado() {
     cargarResultados();
+    cargarSegundaOpinion();
     if (cargandoEstado) return;
     cargandoEstado = true;
     cancelarReintento();

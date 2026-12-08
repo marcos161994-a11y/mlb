@@ -68,6 +68,8 @@ from aprendizaje_mlb import calcular_movimiento_linea, peso_muestra_aprendizaje,
 from clv_mlb import actualizar_clv_registro, resumen_clv_memoria, resumen_clv_publico, sincronizar_clv
 from ml_predictor import auto_entrenar_ml
 from ia_groq import ia_veto_disponible, modelo_groq, probar_conexion_groq, veto_apuesta
+from segunda_opinion import informe_publico as informe_segunda_opinion
+from segunda_opinion import revisar_predicciones_del_dia
 from mente_mlb import (
     mente_conclusion,
     mente_disponible,
@@ -3051,6 +3053,8 @@ def registrar_predicciones_del_dia(forzar: bool = False) -> dict:
         guardar_memoria(memoria)
     if omitidas_vivo:
         print(f"[PREDICCIONES] Omitidos {omitidas_vivo} partidos ya empezados (no se congelan).")
+    # Después de guardar el pick. El veredicto no vuelve a entrar al día.
+    _revisar_segunda_opinion(hoy, juegos, dia=dia)
     congelacion: dict = {}
     try:
         congelacion = anotar_ventanas_perdidas(juegos, ya, cfg, ahora)
@@ -3472,7 +3476,34 @@ def bloquear_juego(game_id: str, forzar: bool = False) -> dict:
         }
 
     with _memoria_lock:
-        return _bloquear_juego_locked(game_id, juego, forzar=forzar, max_dia=max_dia, hoy=hoy)
+        resultado = _bloquear_juego_locked(
+            game_id, juego, forzar=forzar, max_dia=max_dia, hoy=hoy
+        )
+    _revisar_segunda_opinion(hoy, juegos, solo_game_ids={str(game_id)})
+    return resultado
+
+
+def _revisar_segunda_opinion(
+    fecha: str,
+    juegos: list | None = None,
+    *,
+    dia: dict | None = None,
+    solo_game_ids: set[str] | None = None,
+) -> None:
+    """Registra la segunda opinión. Cualquier fallo se traga: el pick ya está fijo."""
+    try:
+        if dia is None:
+            dia = dia_por_fecha(cargar_memoria(), fecha)
+        if not isinstance(dia, dict):
+            return
+        revisar_predicciones_del_dia(
+            dia,
+            juegos,
+            solo_game_ids=solo_game_ids,
+            data_dir=DATA_DIR,
+        )
+    except Exception as e:
+        print(f"[SEGUNDA] aviso: {e}")
 
 
 def _marcar_sin_momio_real(juego: dict, pred: dict | None, precio: dict, prob: float) -> None:
@@ -5478,6 +5509,12 @@ def api_resultados():
     from resultados_mlb import calcular_resultados
 
     return calcular_resultados(cargar_memoria())
+
+
+@app.get("/api/segunda-opinion")
+def api_segunda_opinion():
+    """Comparación agree/disagree. Solo lectura: no llama a NVIDIA ni guarda picks."""
+    return informe_segunda_opinion(cargar_memoria(), data_dir=DATA_DIR)
 
 
 @app.get("/api/predicciones")

@@ -42,6 +42,7 @@ RUTAS_PUBLICAS = [
     ("GET", "/api/state"),
     ("GET", "/api/panel-boot"),
     ("GET", "/api/resultados"),
+    ("GET", "/api/segunda-opinion"),
     ("POST", "/api/mente-errores/cliente"),
 ]
 
