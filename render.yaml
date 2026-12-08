@@ -18,6 +18,12 @@ services:
         value: "3.12.14"
       - key: GROQ_API_KEY
         sync: false
+      # Segunda opinión en sombra (no cambia picks). Sin esta clave el
+      # revisor no llama a NVIDIA y el motor sigue igual.
+      # Modelo por defecto en código: nvidia/nemotron-3.5-bolt-e4b
+      # (opcional: NVIDIA_MODEL).
+      - key: NVIDIA_API_KEY
+        sync: false
       # Mismo valor en GitHub → Settings → Secrets → Actions → CRON_SECRET.
       # Sin esta variable el servidor rechaza liquidar, bloquear, reiniciar e importar.
       - key: CRON_SECRET

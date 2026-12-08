@@ -43,6 +43,9 @@ def _datos_aislados(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(data))
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("MEMORIA_SQLITE_PATH", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.delenv("NVIDIA_MODEL", raising=False)
+    monkeypatch.delenv("NVIDIA_TIMEOUT_SEC", raising=False)
     monkeypatch.setenv("CLIMA_CACHE_PATH", str(data / "clima_cache.json"))
     monkeypatch.setenv("BULLPEN_CACHE_PATH", str(data / "bullpen_cache.json"))
 
@@ -55,6 +58,10 @@ def _datos_aislados(tmp_path, monkeypatch):
     srv._invalidar_cache_memoria()
     srv._persistencia_cache["ts"] = 0.0
     srv._persistencia_cache["info"] = None
+
+    import segunda_opinion
+
+    segunda_opinion.reiniciar_estado_local()
 
     import ml_predictor as ml
 

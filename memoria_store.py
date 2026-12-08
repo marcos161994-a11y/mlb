@@ -10,11 +10,15 @@ La app sigue hablando con un documento JSON (el mismo dict que devuelven
 
 No hay columnas por campo. Un PR que añada stake, cuotas o datos de panel
 puede seguir guardando claves nuevas dentro del documento.
+
+`segunda_opinion` es una tabla aparte (veredicto de sombra por pick).
+No forma parte del documento y no cambia picks ni apuestas.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -49,6 +53,21 @@ CREATE TABLE IF NOT EXISTS memoria_semilla (
     tamano INTEGER NOT NULL,
     mtime_ns BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS segunda_opinion (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    game_id TEXT NOT NULL,
+    visitante TEXT,
+    home TEXT,
+    pick TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    confidence REAL NOT NULL,
+    reason TEXT NOT NULL,
+    model TEXT NOT NULL,
+    creado_en TEXT NOT NULL,
+    UNIQUE(fecha, game_id)
+);
+CREATE INDEX IF NOT EXISTS segunda_opinion_fecha ON segunda_opinion (fecha);
 """
 
 _SCHEMA_POSTGRES = """
@@ -69,6 +88,21 @@ CREATE TABLE IF NOT EXISTS memoria_semilla (
     tamano INTEGER NOT NULL,
     mtime_ns BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS segunda_opinion (
+    id BIGSERIAL PRIMARY KEY,
+    fecha TEXT NOT NULL,
+    game_id TEXT NOT NULL,
+    visitante TEXT,
+    home TEXT,
+    pick TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    confidence DOUBLE PRECISION NOT NULL,
+    reason TEXT NOT NULL,
+    model TEXT NOT NULL,
+    creado_en TEXT NOT NULL,
+    UNIQUE(fecha, game_id)
+);
+CREATE INDEX IF NOT EXISTS segunda_opinion_fecha ON segunda_opinion (fecha);
 """
 
 
@@ -317,6 +351,90 @@ class MemoriaStore:
                     (str(path.resolve()), int(st.st_size), int(st.st_mtime_ns)),
                 )
                 conn.commit()
+
+    def guardar_segunda_opinion(self, filas: list[dict]) -> int:
+        """Inserta veredictos nuevos. No toca el documento ni su revisión.
+
+        Si ya hay fila para esa fecha y juego, se deja la primera.
+        """
+        if not filas:
+            return 0
+        escritas = 0
+        with _LOCK:
+            with self._conexion() as conn:
+                self._asegurar(conn)
+                for fila in filas:
+                    verdict = str(fila.get("verdict") or "")
+                    if verdict not in {"agree", "disagree", "unsure"}:
+                        raise MemoriaStoreError("veredicto inválido")
+                    try:
+                        confianza = float(fila["confidence"])
+                    except (KeyError, TypeError, ValueError) as exc:
+                        raise MemoriaStoreError("confianza inválida") from exc
+                    if not math.isfinite(confianza) or confianza < 0 or confianza > 1:
+                        raise MemoriaStoreError("confianza inválida")
+                    cur = self._ejecutar(
+                        conn,
+                        """
+                        INSERT INTO segunda_opinion (
+                            fecha, game_id, visitante, home, pick,
+                            verdict, confidence, reason, model, creado_en
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT(fecha, game_id) DO NOTHING
+                        """,
+                        (
+                            str(fila.get("fecha") or ""),
+                            str(fila.get("game_id") or ""),
+                            fila.get("visitante"),
+                            fila.get("home"),
+                            str(fila.get("pick") or ""),
+                            verdict,
+                            confianza,
+                            str(fila.get("reason") or ""),
+                            str(fila.get("model") or ""),
+                            str(fila.get("creado_en") or _ahora()),
+                        ),
+                    )
+                    if int(getattr(cur, "rowcount", 0) or 0) > 0:
+                        escritas += 1
+                conn.commit()
+        return escritas
+
+    def listar_segunda_opinion(self) -> list[dict[str, Any]]:
+        columnas = (
+            "fecha",
+            "game_id",
+            "visitante",
+            "home",
+            "pick",
+            "verdict",
+            "confidence",
+            "reason",
+            "model",
+            "creado_en",
+        )
+        with _LOCK:
+            with self._conexion() as conn:
+                self._asegurar(conn)
+                filas = self._ejecutar(
+                    conn,
+                    """
+                    SELECT fecha, game_id, visitante, home, pick,
+                           verdict, confidence, reason, model, creado_en
+                    FROM segunda_opinion
+                    ORDER BY creado_en DESC, id DESC
+                    """,
+                ).fetchall()
+        salida = []
+        for fila in filas or []:
+            item = dict(zip(columnas, fila))
+            try:
+                item["confidence"] = float(item["confidence"])
+            except (TypeError, ValueError):
+                item["confidence"] = None
+            salida.append(item)
+        return salida
 
     def info_backup(self) -> dict[str, Any]:
         """Misma forma que el antiguo backup en disco, leída del último snapshot."""
